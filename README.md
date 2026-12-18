@@ -1,259 +1,132 @@
-# AnonU 🎭
+# AnonU
 
-> **The uncensored, zero-dox campus microblog for university students.**  
-> Post anonymously when you need to rant about midterms. Post under your real name when you're hosting an event. No fake clout, no algorithm manipulation, just real campus pulse.
+Campus discussion platform built with React Native (Expo) and Firebase, supporting both pseudonymous and identified posts within a university community.
 
-<br/>
+## Architecture and identity model
 
-<p align="center">
-  <img src="https://img.shields.io/badge/React_Native-0.76-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React Native" />
-  <img src="https://img.shields.io/badge/Expo-SDK_52-000020?style=for-the-badge&logo=expo&logoColor=white" alt="Expo" />
-  <img src="https://img.shields.io/badge/TypeScript-Strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Firebase-Auth%20%7C%20Firestore%20%7C%20Storage%20%7C%20Functions-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase" />
-  <img src="https://img.shields.io/badge/Style-Neo--Brutalism-FFE600?style=for-the-badge&logoColor=black" alt="Neo-Brutalism" />
-  <img src="https://img.shields.io/badge/License-MIT-00F090?style=for-the-badge&logoColor=black" alt="MIT License" />
-</p>
+AnonU separates **public display identity** from **backend account identity**:
 
----
-
-## Why I Built This
-
-Most campus social apps either get ruined by ads or turn into toxic cesspools because there is no balance between freedom of expression and accountability.
-
-AnonU is built around a simple premise: **you control your identity on every single post.**
-
-- Need to vent about a terrible dorm situation or ask an embarrassing freshman question? Flip on your **Anonymous Mask** (`Cyan Kestrel`, `Solar Badger`, etc.). Your real identity is never exposed to other students or in public database records.
-- Selling football tickets, looking for a roommate, or running a club hackathon? Flip on your **Verified Profile** so classmates can identify you and reach out directly.
-
-The entire interface is crafted with a **Neo-Brutalist** design language — bold 3px black borders, stark contrast, hard zero-blur offset shadows, vibrant pop accents (`#FFE600` yellow, `#00F090` mint, `#00E5FF` cyan, `#FF5A1F` orange), and tactile physical press feedback.
-
----
-
-## How Anonymity Works in AnonU
-
-Privacy in AnonU is enforced by cryptographic and database architecture rather than client-side promises.
-
-```text
-CLIENT                          CLOUD FUNCTIONS (2nd Gen)              FIRESTORE
-┌─────────────────────────┐     ┌───────────────────────────────┐     ┌───────────────────────────────┐
-│ Post Composer           │     │ - Enforce verified .edu token │     │ posts/{id}                    │
-│ - Strips EXIF metadata  │────▶│ - Rate-limit per user UID     │────▶│ (NO authorUid present)        │
-│ - Calls createPost()    │     │ - HMAC-SHA256(uid + postId)   │     │                               │
-└─────────────────────────┘     │ - Atomic batch write          │     │ postAuthors/{id}              │
-                                └───────────────────────────────┘     │ (Strictly private mapping)    │
-                                                                      └───────────────────────────────┘
+```mermaid
+flowchart LR
+  A["Expo / React Native client<br/>(auth, feed, compose, thread)"] --> B["Firebase Auth<br/>(.edu email verification)"]
+  A --> C["Cloud Functions<br/>(createPost, createComment, moderation, blocking)"]
+  C --> D["Firestore public collections<br/>posts, comments, profiles"]
+  C --> E["Firestore private mappings<br/>postAuthors, commentAuthors, users"]
 ```
 
-1. **Zero `authorUid` in Public Documents**:
-   Public documents (`posts/{id}` and `comments/{id}`) do not contain user UIDs. When a post is created anonymously, an unforgeable server mapping is recorded in private collections (`postAuthors/{id}` and `commentAuthors/{id}`). Only Cloud Functions and the author themselves (to display their own archive) can ever query this mapping. Other students inspecting network payloads or Firestore documents cannot retrieve the author's UID.
+- **Public vs. identified posting:** Posts and comments can be submitted with a per-thread pseudonym (derived server-side with `HMAC-SHA256(uid + ":" + postId, salt)`) or linked to the user's public `profiles/{uid}` record.
+- **Backend identity management:** AnonU is **pseudonymous, not zero-knowledge or untraceable**. Firebase Authentication tracks user UIDs, `.edu` email addresses, and verification status, and private Firestore collections (`postAuthors`, `commentAuthors`) retain UID-to-content mappings for ownership, moderation, and blocking.
+- **Data storage:** `users/{uid}` holds private account metadata, `profiles/{uid}` holds public profile fields, and `posts/{id}` / `comments/{id}` hold published content without exposing `authorUid` fields on text posts.
+- **Ranking and TTL:** `onVoteWrite` and `recomputeActiveHotScores` compute `(upvotes - downvotes) / ((ageHours + 2) ^ 1.5)` (exponent `1.5`, implemented in `functions/src/utils/decay.ts`). `cleanupExpiredPosts` soft-hides expired posts (`isHidden: true`, `expiredAt`) rather than hard-deleting Firestore documents.
+- **Automated screening:** Server-side checks in `functions/src/utils/moderation.ts` use static regex and keyword lists (not ML classification) for PII patterns, crisis-support triggers, and flagged terms.
+- **Offline behavior:** Firestore offline persistence caches reads; `useOutboxStore` currently keeps queued drafts in memory only (not persisted across app restarts via AsyncStorage).
 
-2. **Cryptographic Server Pseudonyms**:
-   Pseudonyms are generated server-side using `HMAC-SHA256(uid + ":" + postId, secretSalt)`. Because the secret salt lives exclusively on the server, third parties cannot reverse-engineer or correlate pseudonyms across different posts. A user has a consistent mask within a single thread, but appears under completely different pseudonyms on other threads.
+## Tech stack
 
-3. **Split User Profiles**:
-   User accounts are partitioned into two distinct collections:
-   - `users/{uid}`: Strictly private (owner-only access in security rules). Stores university email, permanent mask, streaks, and check-in history.
-   - `profiles/{uid}`: Publicly readable. Stores verified display name and avatar photo for identified publications.
+- **Mobile app:** Expo SDK 52 (`~52.0.28`), React Native `0.76.6`, Expo Router `~4.0.16`, TypeScript `^5.3.3`
+- **State and data:** TanStack Query `^5.62.8`, Zustand `^5.0.3`, `@shopify/flash-list` `1.7.3`
+- **Backend:** `@react-native-firebase/*` `^21.8.0`, Firebase Auth, Cloud Firestore, Cloud Storage, Cloud Functions (mostly 2nd Gen; `onUserCreate.ts` uses 1st Gen `firebase-functions/v1/auth`)
+- **Testing:** Node/Jest-style unit tests under `tests/unit/` and `@firebase/rules-unit-testing` under `tests/rules/`
 
-4. **Write-Locked Counters & Score Calculation**:
-   Clients cannot edit post scores, upvotes, downvotes, comment counts, or `isHidden` status directly. Users write only their vote choice to subcollection `posts/{postId}/votes/{uid}`. A Firestore trigger updates post counters atomically via `FieldValue.increment()` and recalculates Hacker-News-style hot decay scores (`score / ((ageHours + 2) ^ 1.8)`).
-
-5. **Private Poll Subcollections**:
-   Voter choices are not stored on public post documents. Votes are cast into private subcollections (`posts/{postId}/pollVotes/{uid}`), where rules prevent users from reading other voters' records. Option tallies are incremented atomically on the server.
-
-6. **Server-Side Alerts**:
-   Direct client writes to `notifications` are blocked in security rules. Cloud Functions automatically generate activity notifications for votes, comments, replies, and reposts. If the triggering action is anonymous, actor identity fields are omitted.
-
-7. **Metadata Sanitization & Storage Staging**:
-   Post photo attachments are processed through `expo-image-manipulator` on the device to strip EXIF GPS coordinates and camera metadata before being uploaded to temporary staging paths.
-
-8. **Verified Campus Email Guard & Multi-Campus Isolation**:
-   - Sign-ups are restricted strictly to validated university domains (`charlotte.edu`, `ncsu.edu`, `unc.edu`, `vt.edu`, `duke.edu`, etc.).
-   - The user's `campusId` is derived deterministically from their verified email domain.
-   - All feeds, trending search topics, live mood pulses, and channels are partitioned per-campus. Students only see and interact with their own university community.
-   - All write operations (`createPost`, `createComment`, `vote`, `report`) require an authenticated Firebase token with `email_verified == true`.
-   - 3-Screen Onboarding walks new students through thread-based anonymity, expiring posts, and requires explicit agreement to Campus Community Rules (stamped with a timestamp on the user's private record).
-
-9. **Zero-Knowledge User Blocking**:
-   App Store and Google Play require user blocking for user-generated content applications. In an anonymous system, revealing an author's identity or linking their posts across feeds would destroy privacy. AnonU implements server-side author resolution: calling `blockAuthor({ postId })` maps the author's internal UID to their authored publications and writes them to the blocker's private subcollection (`/users/{uid}/blockedPosts`). The blocker never learns the author's identity, the author is not notified, and all publications/replies by that author are instantly filtered from feeds and threads.
-
-10. **Automated PII, Crisis, and Toxicity Content Screening**:
-   Every post and reply passes through server-side automated screening in Cloud Functions before committing to Firestore:
-   - **PII / Anti-Doxxing Regex**: Identifies student ID numbers (`800xxxxxx`), university/personal emails, phone numbers, and physical dorm addresses, auto-hiding high-risk doxxing posts.
-   - **Crisis Support (988 Lifeline)**: Flags self-harm signals and returns immediate supportive resources (988 Suicide & Crisis Lifeline) without penalizing students.
-   - **Toxicity & Threats**: Classifies hate speech, harassment, threats, and spam, auto-hiding dangerous posts and routing them to the moderator queue.
-
-11. **Moderator Console, Progressive Strike Escalation & Appeals**:
-   Verified moderators (`request.auth.token.isModerator == true`) access an in-app and web console (`app/admin.tsx`) with severity-sorted queues (`crisis`, `high`, `medium`, `low`), full thread context, and 1-click actions:
-   - **Progressive Discipline**: Strike 1 (Warning), Strike 2 (24-hour timeout), Strike 3 (7-day timeout), Strike 4 (Permanent ban). Enforced server-side on all write requests.
-   - **Appeals Workflow**: Students can submit strike appeals, reviewed directly in the moderator console.
-   - **Audit Logging**: Every action (`hide`, `restore`, `dismiss`, `strike`) is immutably recorded in `/moderatorAuditLog`.
-
-12. **Server-Side HotScore Gravity Decay**:
-   To prevent viral posts from permanently monopolizing the campus Hot feed, AnonU implements Hacker News gravity decay:
-   $$\text{hotScore} = \frac{\text{upvotes} - \text{downvotes}}{(\text{ageHours} + 2)^{1.5}}$$
-   - Recalculated atomically on every vote within the `onVoteWrite` Firestore trigger.
-   - Background Cloud Scheduler job `recomputeActiveHotScores` runs every 15 minutes to decay active posts published within the last 48 hours, allowing fresh campus conversations to naturally surface over older posts.
-
-13. **Infinite Cursor Pagination & Optimistic Voting**:
-   - `useInfiniteFeed` provides cursor-based pagination in batches of 20 posts (`startAfter(lastDoc)`) with `@shopify/flash-list` 60fps virtualization.
-   - Tactile zero-latency voting immediately updates scores and active vote states in cache with `expo-haptics` physical feedback, backed by automatic rollback on network failure.
-   - Animated Neo-Brutalist skeleton cards replace loading spinners during feed fetches.
-
-14. **Offline Resilience & Outbox Queue**:
-   - Firestore offline persistence is enabled to cache feeds and profile data during intermittent campus Wi-Fi coverage.
-   - `useOutboxStore` automatically catches offline failures in the post composer, staging drafts in a persistent outbox with 1-tap manual sync and automatic delivery on reconnect.
-
----
-
-## Features
-
-- **Segmented Campus Feeds**: Hot, New, and Top feeds powered by `@shopify/flash-list` for smooth 60fps scrolling.
-- **Campus Mood Board**: Live community vibe ticker and daily mood check-in sheet with streak counter.
-- **Polls & Image Attachments**: Multi-option brutalist progress polls and 1-4 photo grids with fullscreen pinch-to-zoom viewer.
-- **Self-Destructing Posts (TTL)**: Posts with expiration limits (1h, 6h, 12h, 24h, 48h, or Never). Scheduled Cloud Functions purge expired posts and remove attached images from storage.
-- **Nested Discussion Threads**: Full conversation tree with visual branch lines, quick reply indicators, and sticky composer.
-- **Campus Alerts**: Real-time notification feed with type stickers for upvotes, comments, replies, and reposts.
-- **Tag Explorer & Search**: Instant tag filtering and keyword search with trending campus topic chips.
-- **Moderator Queue**: Integrated incident report panel for campus moderators with instant review and post hiding.
-
----
-
-## Project Structure
+## Project structure
 
 ```text
 anonu-remake/
-├── app/                               # Expo Router file-based navigation
-│   ├── (tabs)/
-│   │   ├── _layout.tsx                # Bottom tab bar with Neo-Brutalist tabs & alert badge
-│   │   ├── index.tsx                  # Feed (Hot / New / Top + MoodBar + FlashList)
-│   │   ├── alerts.tsx                 # Campus Alerts (Notifications list + Mark Read)
-│   │   └── profile.tsx                # Profile (Mask, stats, own posts, mod queue)
-│   ├── _layout.tsx                    # Root layout: QueryClient, Auth listener, Theme
-│   ├── auth.tsx                       # Auth screen (Sign in, Sign up, Guest, Password reset)
-│   ├── compose.tsx                    # Post composer (Anon/Identified, Poll, Images, TTL)
-│   ├── post/
-│   │   └── [id].tsx                   # Post thread with nested comments & quick reply
-│   └── search.tsx                     # Search screen (Tags, keywords, trending topics)
+├── app/                         # Expo Router screens
+│   ├── (tabs)/                  # Feed, alerts, profile tabs
+│   ├── _layout.tsx              # Root layout, QueryClient, auth listener
+│   ├── admin.tsx                # Moderator queue screen
+│   ├── auth.tsx                 # Sign-in, sign-up, password reset
+│   ├── compose.tsx              # Post composer (pseudonymous/identified, polls, images, TTL)
+│   ├── onboarding.tsx           # Rules agreement & onboarding
+│   ├── post/[id].tsx            # Nested comment thread view
+│   ├── search.tsx               # Tag and keyword search
+│   └── settings.tsx             # Account settings and deletion
 ├── src/
-│   ├── components/                    # Neo-Brutalist UI components
-│   │   ├── BrutalistCard.tsx          # Card with hard zero-blur offset shadow
-│   │   ├── BrutalistButton.tsx        # Tactile press-down translation animation
-│   │   ├── BrutalistBadge.tsx         # Pill badge (#tag, ANON, VERIFIED, EXP)
-│   │   ├── BrutalistTextField.tsx     # High-contrast input field with hard shadow
-│   │   ├── BrutalistDialog.tsx        # Neo-brutalist alert and confirmation modal
-│   │   ├── VoteBar.tsx                # Score counter, up/down arrows, haptic feedback
-│   │   ├── TagChip.tsx                # Campus hashtag chip
-│   │   ├── PollWidget.tsx             # Animated progress bars & voting action
-│   │   ├── ImageGrid.tsx              # Brutalist image grid & fullscreen modal viewer
-│   │   ├── PostCard.tsx               # Full post card with author, tags, content, actions
-│   │   ├── MoodBar.tsx                # Live campus vibes ticker + check-in trigger
-│   │   └── MoodCheckInSheet.tsx       # Bottom sheet for daily mood selection (6 moods)
-│   ├── constants/
-│   │   ├── theme.ts                   # Color tokens (bgCream, popYellow, popMint, popPink, etc.)
-│   │   └── config.ts                  # Constants (maxPostLength 280, moods, TTL options)
-│   ├── hooks/                         # TanStack Query & Mutation hooks
-│   │   ├── useFeed.ts                 # Feed queries & voting mutations
-│   │   ├── usePost.ts                 # Single post, comments, poll voting, repost mutations
-│   │   ├── useMood.ts                 # Campus mood board stream & check-in mutation
-│   │   ├── useNotifications.ts        # Alerts query, unread count badge, mark-as-read
-│   │   └── useSearch.ts               # Search queries
-│   ├── stores/                        # Zustand stores for local UI state
-│   │   ├── useAuthStore.ts            # Local auth state & session flags
-│   │   └── useUIStore.ts              # Active feed tab, unread alert counts
-│   ├── services/                      # Firebase client SDK wrappers
-│   │   ├── firebase.ts                # React Native Firebase initialization & emulator hooks
-│   │   ├── authService.ts             # Auth methods & public profile management
-│   │   ├── postService.ts             # Post querying & Cloud Function invocations
-│   │   └── pseudonymService.ts        # Local pseudonym display & color mapping
-│   └── types/
-│       ├── post.ts                    # PostModel, PollData, PostIdentity, PostType
-│       └── user.ts                    # UserModel, PublicProfile, NotificationModel
-├── functions/                         # Cloud Functions for Firebase (2nd Gen, TypeScript)
-│   ├── src/
-│   │   ├── callable/                  # createPost, createComment, checkInMood, votePoll, etc.
-│   │   ├── triggers/                  # onVoteWrite, onUserCreate
-│   │   ├── scheduled/                 # cleanupExpiredPosts
-│   │   └── utils/                     # pseudonym HMAC, rate limiting
-│   ├── package.json
-│   └── tsconfig.json
-├── scripts/
-│   ├── migrate-author-uids.ts         # Production data migration script (with --dry-run)
-│   └── seed-emulator.ts               # Local emulator mock data seeder
+│   ├── components/              # UI components (cards, buttons, VoteBar, PollWidget, ImageGrid, MoodBar, BrutalistSkeleton)
+│   ├── constants/               # theme.ts, config.ts, campuses.ts, channels.ts
+│   ├── hooks/                   # useFeed, usePost, useMood, useNotifications, useSearch, useBlockedPosts, useTheme
+│   ├── services/                # firebase.ts, authService.ts, postService.ts, pseudonymService.ts
+│   ├── stores/                  # useAuthStore, useUIStore, useOutboxStore, useThemeStore
+│   ├── types/                   # post.ts, user.ts
+│   └── utils/                   # haptics.ts
+├── functions/src/
+│   ├── callable/                # createPost, createComment, votePoll, rsvpEvent, blockAuthor, resolveReport, submitAppeal, deleteAccount, etc.
+│   ├── triggers/                # onVoteWrite, onUserCreate
+│   ├── scheduled/               # cleanupExpiredPosts, recomputeActiveHotScores
+│   └── utils/                   # pseudonym.ts, moderation.ts, decay.ts, rateLimit.ts, campus.ts
+├── scripts/                     # seed-emulator.ts, migrate-author-uids.ts
 ├── tests/
-│   └── rules/
-│       └── firestore.rules.test.ts    # @firebase/rules-unit-testing test suite
-├── firestore.rules                    # Hardened Firestore security rules
-├── storage.rules                      # Hardened Firebase Storage rules
-├── firestore.indexes.json             # Composite indexes for feeds, search, and alerts
-├── app.json                           # Expo app configuration
-└── package.json
+│   ├── rules/                   # firestore.rules.test.ts
+│   └── unit/                    # campus, feedQuality, moderation, polishAccessibility, studentFeatures
+├── firestore.rules
+├── storage.rules
+├── firestore.indexes.json
+├── firebase.json
+└── app.json
 ```
 
----
+## Local development and emulator setup
 
-## Getting Started
+### Prerequisites
 
-### 1. Prerequisites
-- **Node.js**: v20 or v22 LTS
-- **npm** or **yarn**
-- **Firebase CLI**: `npm install -g firebase-tools`
-- **Expo CLI**: `npx expo`
+- Node.js 20 or 22 LTS
+- Firebase CLI (`npm install -g firebase-tools`)
+- Java runtime (required by the local Firestore/Storage emulators)
+- Android Studio / Xcode for native `@react-native-firebase` development builds (Expo Go does not include native RNFB modules)
 
-### 2. Install Dependencies
+### Install dependencies
+
 ```bash
-# Install app dependencies
 npm install
 
-# Install Cloud Functions dependencies
 cd functions
 npm install
 npm run build
 cd ..
 ```
 
-### 3. Local Emulator Workflow
-
-To test security rules and run the app against local emulators:
+### Run emulators, tests, and type checks
 
 ```bash
-# Start Firebase Local Emulators (Auth, Firestore, Functions, Storage, UI)
+# Type check app source
+npm run typecheck
+
+# Unit tests (50 tests across 5 suites)
+npm run test:unit
+
+# Start local Firebase emulators (Auth, Firestore, Functions, Storage, UI)
 npx firebase emulators:start
 
-# Seed test data in emulator (optional)
-npm run seed:emulator
-
-# Run security rules unit tests
+# In a second terminal, run Firestore security rules tests (expects emulator on 127.0.0.1:8080)
 npm run test:rules
 ```
 
-### 4. Running Data Migration
+To point the mobile app at the local emulators, set `EXPO_PUBLIC_USE_EMULATOR=true`. Set `PSEUDONYM_SALT` in the Cloud Functions environment before deploying or testing non-default HMAC derivation. When running `npm run seed:emulator`, export `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` (note that `scripts/seed-emulator.ts` currently seeds an older unsplit document schema).
 
-To migrate existing production databases where posts or comments contain `authorUid`:
-
-```bash
-# Run dry-run (logs all changes without writing to database)
-npm run migrate:dry
-
-# Execute live migration (only when verified)
-npm run migrate:live
-```
-
-### 5. Launch the App
+### Launch native dev builds
 
 ```bash
-# Start Expo development server
-npx expo start
-
-# Run on Android development build
 npx expo run:android
-
-# Run on iOS development build
 npx expo run:ios
 ```
 
----
+## Known limitations and security issues (on `main`)
+
+The items below reflect the current state of `main` and should be resolved before any real campus deployment:
+
+- **Security rule privilege escalation:** `firestore.rules` permits `allow read, write: if isOwner(userId)` on `users/{uid}`, allowing clients to modify `isModerator`, `isBanned`, `timeoutUntil`, `strikeCount`, and `rulesAcceptedAt`. Combined with `resolveReport.ts` falling back to `userDoc.data()?.isModerator`, a user could self-grant moderator access.
+- **UID exposure in image uploads:** `app/compose.tsx` uploads images to `uploads/${user.uid}/${filename}` and stores that URL directly on the post without moving it to `postImages/${postId}/`. This leaks the author's UID in the Storage URL and leaves expired images untouched by `cleanupExpiredPosts.ts`. If `ImageManipulator` throws, `app/compose.tsx` falls back to uploading the raw asset without stripping EXIF metadata.
+- **UID exposure in author blocking:** `blockAuthor.ts` writes `/users/{blockerUid}/blockedAuthors/{targetAuthorUid}`, and `firestore.rules` grants the blocker read access to that subcollection, exposing the target author's UID. Blocking also snapshots only existing posts (not future posts), and `app/post/[id].tsx` does not filter comments by blocked posts.
+- **Hardcoded HMAC salt fallback:** `functions/src/utils/pseudonym.ts` falls back to a default salt committed in source if `process.env.PSEUDONYM_SALT` is unset.
+- **Incomplete rule scoping:** Read rules generally check `isSignedIn()` without `campusId` or `email_verified` enforcement; `posts/{postId}/votes/{userId}` is readable by any signed-in user; `pollVotes` and `rsvps` permit direct client writes alongside callables; `reports` lacks strict schema/campus validation.
+- **Callable authorization gaps:** `repostPost.ts`, `rsvpEvent.ts`, and `submitAppeal.ts` omit subsets of `campusId` / `isBanned` / `email_verified` / ownership checks; `setModeratorClaim.ts` lets any moderator promote another; `recomputeHotScores.ts` is exposed to any authenticated user; `test-campus` (`test.edu`, `example.com`) is present in the campus allowlist.
+- **Incomplete account deletion:** `deleteAccount.ts` removes `users/{uid}` and the Auth account, leaving `profiles/{uid}`, `postAuthors`, `commentAuthors`, `notifications`, `reports`, `appeals`, `users/{uid}/strikes`, and Storage files behind.
+- **UI/config bugs:** `app/settings.tsx` redirects to `/login` after deletion (the auth screen is `/auth`); `useTheme()` is wired only inside `app/settings.tsx` while `app.json` locks `userInterfaceStyle` to `light`; `package-lock.json` is listed in `.gitignore`.
+- **Tracked client config:** `google-services.json` is committed in the repo with Android package `com.example.anonu` (mismatching `app.json` iOS bundle ID `com.amirthesh.anonu`).
+- **Missing rules coverage:** `tests/rules/firestore.rules.test.ts` checks a `moderator` token claim rather than `isModerator`, and does not test `users/{uid}` escalation or `storage.rules`.
+- **Open branch note:** Remote PR `#7` (`feature/phase-6-quality-release-metrics`) contains additional work not present on `main`.
 
 ## License
 
-MIT License. Built for university campus communities.
+No `LICENSE` file is currently committed in this repository. All rights remain with the author unless a license is added.
