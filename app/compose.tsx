@@ -114,8 +114,11 @@ export default function ComposeScreen() {
         );
         sanitizedUris.push(manip.uri);
       } catch (err) {
-        console.warn('EXIF sanitization fallback to raw asset:', err);
-        sanitizedUris.push(asset.uri);
+        console.warn('EXIF sanitization failed; skipping raw image upload:', err);
+        Alert.alert(
+          'Image skipped',
+          'Could not strip metadata from one of the selected images, so it was not attached.'
+        );
       }
     }
 

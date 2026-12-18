@@ -73,7 +73,7 @@ export default function SettingsScreen() {
               await functions().httpsCallable('deleteAccount')();
               await auth().signOut();
               useAuthStore.getState().reset();
-              router.replace('/login');
+              router.replace('/auth');
             } catch (err: any) {
               setIsDeleting(false);
               hapticFeedback.error();
@@ -426,9 +426,9 @@ export default function SettingsScreen() {
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             <View style={{ flex: 1 }}>
-              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>🔐 PRIVACY POLICY & ARCHITECTURE</Text>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>PRIVACY & IDENTITY MODEL</Text>
               <Text style={[styles.sectionSub, { color: theme.textSecondary }]}>
-                Zero-knowledge cryptography and metadata sanitization.
+                Pseudonymous posting with server-side account separation.
               </Text>
             </View>
             <Text style={[styles.toggleIcon, { color: theme.textPrimary }]}>
@@ -439,24 +439,24 @@ export default function SettingsScreen() {
           {expandedSection === 'privacy' && (
             <View style={[styles.expandedContent, { borderTopColor: theme.border }]}>
               <Text style={[styles.bodyText, { color: theme.textPrimary }]}>
-                AnonU protects student identities through architectural database segregation:
+                AnonU separates public post display fields from private account records. It is pseudonymous, not zero-knowledge: backend collections retain UID mappings for ownership, moderation, and blocking.
               </Text>
               <View style={[styles.ruleBullet, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Zero Author UID Exposure</Text>
+                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Public vs. Private Records</Text>
                 <Text style={[styles.bulletDesc, { color: theme.textSecondary }]}>
-                  Public post and comment documents do not store author UIDs. Author mappings are maintained in restricted server collections accessible only by the creator and backend functions.
+                  Pseudonymous post and comment documents omit authorUid fields. Author mappings are stored in restricted collections accessible to the creator and backend functions.
                 </Text>
               </View>
               <View style={[styles.ruleBullet, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Cryptographic Pseudonyms</Text>
+                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Thread Pseudonyms</Text>
                 <Text style={[styles.bulletDesc, { color: theme.textSecondary }]}>
-                  Pseudonyms are deterministically generated via HMAC-SHA256 with a server-side secret salt. You have a consistent mask within a single thread, but rotating masks across different threads.
+                  Pseudonyms are derived server-side via HMAC-SHA256 using the configured PSEUDONYM_SALT environment secret, producing consistent masks within a thread and different masks across threads.
                 </Text>
               </View>
               <View style={[styles.ruleBullet, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
-                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Automated EXIF Stripping & TTL Purging</Text>
+                <Text style={[styles.bulletTitle, { color: theme.textPrimary }]}>• Image Metadata & Expiration</Text>
                 <Text style={[styles.bulletDesc, { color: theme.textSecondary }]}>
-                  All uploaded images are processed locally to remove EXIF GPS and camera metadata before transmission. Expired posts are deleted permanently from the database and storage hourly.
+                  Selected photos are re-encoded locally to strip EXIF metadata; images that fail processing are skipped. Expired posts are hidden by a scheduled job.
                 </Text>
               </View>
             </View>
@@ -511,7 +511,7 @@ export default function SettingsScreen() {
             ⚠️ DANGER ZONE: DELETE ACCOUNT
           </Text>
           <Text style={[styles.bodyText, { color: theme.textPrimary }]}>
-            Compliant with Apple App Store Guideline 5.1.1(v) & Google Play User Data Policy. Deleting your account permanently revokes your campus email verification, purges your private bookmarks, removes blocked accounts, and unregisters your auth credentials. This action cannot be reversed.
+            Deleting your account removes your Firebase Auth record, private user document, bookmarks, and block lists. Some moderation records and authored content mappings may remain until full cascading deletion is implemented on the backend. This action cannot be reversed.
           </Text>
           <View style={{ height: 10 }} />
           <BrutalistButton
