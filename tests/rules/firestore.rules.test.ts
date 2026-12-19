@@ -168,15 +168,14 @@ describe('AnonU Firestore Security Rules', () => {
 
   it('users CANNOT read blockedAuthors subcollection or other users votes', async () => {
     await testEnv.withSecurityRulesDisabled(async (adminContext) => {
-      await adminContext
-        .firestore()
+      const adminDb = adminContext.firestore();
+      await adminDb
         .collection('users')
         .doc('user_123')
         .collection('blockedAuthors')
         .doc('target_uid')
         .set({ blockedAt: new Date() });
-      await adminContext
-        .firestore()
+      await adminDb
         .collection('posts')
         .doc('post_1')
         .collection('votes')
@@ -242,12 +241,13 @@ describe('AnonU Firestore Security Rules', () => {
 
   it('users can only read notifications intended for them', async () => {
     await testEnv.withSecurityRulesDisabled(async (adminContext) => {
-      await adminContext.firestore().collection('notifications').doc('notif_1').set({
+      const adminDb = adminContext.firestore();
+      await adminDb.collection('notifications').doc('notif_1').set({
         recipientUid: 'user_123',
         message: 'Your post was upvoted',
         isRead: false,
       });
-      await adminContext.firestore().collection('notifications').doc('notif_2').set({
+      await adminDb.collection('notifications').doc('notif_2').set({
         recipientUid: 'other_user',
         message: 'Other alert',
         isRead: false,
