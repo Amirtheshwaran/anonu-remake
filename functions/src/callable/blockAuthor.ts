@@ -6,6 +6,8 @@ interface BlockAuthorData {
   commentId?: string;
 }
 
+const MAX_BATCH_OPS = 450;
+
 export const blockAuthor = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'User must be signed in to block an author.');
@@ -20,18 +22,17 @@ export const blockAuthor = onCall(async (request) => {
 
   const db = admin.firestore();
   let targetAuthorUid: string | null = null;
-  let targetPostId = data.postId;
+  const directPostId = typeof data.postId === 'string' ? data.postId : null;
 
-  if (data.postId) {
-    const authorSnap = await db.collection('postAuthors').doc(data.postId).get();
+  if (directPostId) {
+    const authorSnap = await db.collection('postAuthors').doc(directPostId).get();
     if (authorSnap.exists) {
       targetAuthorUid = authorSnap.data()?.uid || null;
     }
-  } else if (data.commentId) {
+  } else if (typeof data.commentId === 'string') {
     const commentAuthorSnap = await db.collection('commentAuthors').doc(data.commentId).get();
     if (commentAuthorSnap.exists) {
       targetAuthorUid = commentAuthorSnap.data()?.uid || null;
-      targetPostId = commentAuthorSnap.data()?.postId || null;
     }
   }
 
@@ -45,7 +46,7 @@ export const blockAuthor = onCall(async (request) => {
 
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  // 1. Record in blocker's private blockedAuthors collection
+  // Stored in server-only blockedAuthors (rules deny client reads/writes to prevent UID disclosure)
   await db
     .collection('users')
     .doc(blockerUid)
@@ -55,40 +56,30 @@ export const blockAuthor = onCall(async (request) => {
       blockedAt: now,
     });
 
-  // 2. Fetch all posts authored by this user so blocker's feed can hide them
+  // Snapshot existing posts by this author into the blocker's private blockedPosts list
   const authoredPostsSnap = await db
     .collection('postAuthors')
     .where('uid', '==', targetAuthorUid)
     .get();
 
-  const batch = db.batch();
-  authoredPostsSnap.docs.forEach((doc) => {
-    const blockedPostRef = db
-      .collection('users')
-      .doc(blockerUid)
-      .collection('blockedPosts')
-      .doc(doc.id);
-    batch.set(blockedPostRef, {
-      postId: doc.id,
-      blockedAt: now,
-    });
-  });
-
-  // Ensure current post is also marked blocked
-  if (targetPostId) {
-    const currentPostBlockedRef = db
-      .collection('users')
-      .doc(blockerUid)
-      .collection('blockedPosts')
-      .doc(targetPostId);
-    batch.set(currentPostBlockedRef, {
-      postId: targetPostId,
-      blockedAt: now,
-    });
+  const postIds = new Set<string>(authoredPostsSnap.docs.map((doc) => doc.id));
+  if (directPostId) {
+    postIds.add(directPostId);
   }
 
-  await batch.commit();
+  const refs = Array.from(postIds);
+  for (let i = 0; i < refs.length; i += MAX_BATCH_OPS) {
+    const batch = db.batch();
+    for (const postId of refs.slice(i, i + MAX_BATCH_OPS)) {
+      const ref = db
+        .collection('users')
+        .doc(blockerUid)
+        .collection('blockedPosts')
+        .doc(postId);
+      batch.set(ref, { postId, blockedAt: now });
+    }
+    await batch.commit();
+  }
 
-  // Return success without revealing the author UID
-  return { success: true, message: 'Author and their publications blocked successfully.' };
+  return { success: true, blockedCount: refs.length };
 });

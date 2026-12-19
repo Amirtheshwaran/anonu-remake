@@ -111,21 +111,18 @@ npx expo run:android
 npx expo run:ios
 ```
 
-## Known limitations and security issues (on `main`)
+## Remaining rollout and migration steps
 
-The items below reflect the current state of `main` and should be resolved before any real campus deployment:
+Security rules and Cloud Functions hardening are prepared in this branch and have **not** been deployed to Firebase. Before deploying:
 
-- **Security rule privilege escalation:** `firestore.rules` permits `allow read, write: if isOwner(userId)` on `users/{uid}`, allowing clients to modify `isModerator`, `isBanned`, `timeoutUntil`, `strikeCount`, and `rulesAcceptedAt`. Combined with `resolveReport.ts` falling back to `userDoc.data()?.isModerator`, a user could self-grant moderator access.
-- **UID exposure in image uploads:** `app/compose.tsx` uploads images to `uploads/${user.uid}/${filename}` and stores that URL directly on the post without moving it to `postImages/${postId}/`. This leaks the author's UID in the Storage URL and leaves expired images untouched by `cleanupExpiredPosts.ts`. If `ImageManipulator` throws, `app/compose.tsx` falls back to uploading the raw asset without stripping EXIF metadata.
-- **UID exposure in author blocking:** `blockAuthor.ts` writes `/users/{blockerUid}/blockedAuthors/{targetAuthorUid}`, and `firestore.rules` grants the blocker read access to that subcollection, exposing the target author's UID. Blocking also snapshots only existing posts (not future posts), and `app/post/[id].tsx` does not filter comments by blocked posts.
-- **Hardcoded HMAC salt fallback:** `functions/src/utils/pseudonym.ts` falls back to a default salt committed in source if `process.env.PSEUDONYM_SALT` is unset.
-- **Incomplete rule scoping:** Read rules generally check `isSignedIn()` without `campusId` or `email_verified` enforcement; `posts/{postId}/votes/{userId}` is readable by any signed-in user; `pollVotes` and `rsvps` permit direct client writes alongside callables; `reports` lacks strict schema/campus validation.
-- **Callable authorization gaps:** `repostPost.ts`, `rsvpEvent.ts`, and `submitAppeal.ts` omit subsets of `campusId` / `isBanned` / `email_verified` / ownership checks; `setModeratorClaim.ts` lets any moderator promote another; `recomputeHotScores.ts` is exposed to any authenticated user; `test-campus` (`test.edu`, `example.com`) is present in the campus allowlist.
-- **Incomplete account deletion:** `deleteAccount.ts` removes `users/{uid}` and the Auth account, leaving `profiles/{uid}`, `postAuthors`, `commentAuthors`, `notifications`, `reports`, `appeals`, `users/{uid}/strikes`, and Storage files behind.
-- **UI/config bugs:** `app/settings.tsx` redirects to `/login` after deletion (the auth screen is `/auth`); `useTheme()` is wired only inside `app/settings.tsx` while `app.json` locks `userInterfaceStyle` to `light`; `package-lock.json` is listed in `.gitignore`.
-- **Tracked client config:** `google-services.json` is committed in the repo with Android package `com.example.anonu` (mismatching `app.json` iOS bundle ID `com.amirthesh.anonu`).
-- **Missing rules coverage:** `tests/rules/firestore.rules.test.ts` checks a `moderator` token claim rather than `isModerator`, and does not test `users/{uid}` escalation or `storage.rules`.
-- **Open branch note:** Remote PR `#7` (`feature/phase-6-quality-release-metrics`) contains additional work not present on `main`.
+1. **Backfill `isModerator` custom claims** for existing moderators before deploying `resolveReport.ts` and `firestore.rules` (Firestore fallback removed).
+2. **Configure `PSEUDONYM_SALT`** via Firebase Secret Manager / environment before deploying `pseudonym.ts` (now fails closed outside local emulator/test).
+3. **Bootstrap `isAdmin`** custom claim for accounts permitted to call `setModeratorClaim`.
+4. **Deploy composite indexes** (`firestore.indexes.json`, including `posts: isHidden ASC, expiresAt ASC` for `cleanupExpiredPosts.ts`).
+5. **Migrate image storage & legacy reposts:** Move existing `uploads/{uid}/...` post images into `postImages/{postId}/...` with new tokens, update `createPost` to ingest staged uploads server-side, and backfill `campusId` on legacy repost documents.
+6. **Complete cascading erasure & comment blocking:** Extend `deleteAccount.ts` to purge remaining collections/Storage prefixes and add server-side comment/future-post filtering for blocked authors.
+7. **Tracked client config:** Confirm Firebase App Check/API restrictions for `google-services.json` (`com.example.anonu` vs. `app.json` iOS bundle ID `com.amirthesh.anonu`) and add a `LICENSE` file.
+8. **Open branch note:** Remote PR `#7` (`feature/phase-6-quality-release-metrics`) contains separate work not present on `main`.
 
 ## License
 

@@ -2,7 +2,7 @@ import * as admin from 'firebase-admin';
 
 export async function checkRateLimit(
   uid: string,
-  action: 'post' | 'comment',
+  action: 'post' | 'comment' | 'rsvp' | 'appeal' | 'recomputeHotScores',
   maxPerHour: number
 ): Promise<void> {
   const db = admin.firestore();

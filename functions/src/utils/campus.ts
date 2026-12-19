@@ -46,7 +46,12 @@ export const CAMPUS_REGISTRY: Record<string, CampusInfo> = {
 
 export function getCampusByDomain(domain: string): CampusInfo | null {
   const cleanDomain = domain.toLowerCase().trim();
+  const allowTestCampus =
+    process.env.FUNCTIONS_EMULATOR === 'true' || process.env.NODE_ENV === 'test';
   for (const campus of Object.values(CAMPUS_REGISTRY)) {
+    if (campus.campusId === 'test-campus' && !allowTestCampus) {
+      continue;
+    }
     if (campus.domains.some((d) => cleanDomain === d || cleanDomain.endsWith('.' + d))) {
       return campus;
     }

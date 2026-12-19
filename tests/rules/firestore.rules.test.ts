@@ -140,13 +140,65 @@ describe('AnonU Firestore Security Rules', () => {
     );
   });
 
-  it('users can read and edit their own private user account doc', async () => {
-    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
+  it('users can read and create their own allowed account fields, not privileged ones', async () => {
+    const authedDb = testEnv.authenticatedContext('user_123', {
+      email_verified: true,
+      email: 'user@university.edu',
+    }).firestore();
     await assertSucceeds(
       authedDb.collection('users').doc('user_123').set({
+        uid: 'user_123',
         email: 'user@university.edu',
-        currentStreak: 2,
+        campusId: 'uncc',
       })
+    );
+    await assertFails(
+      authedDb.collection('users').doc('user_123').update({
+        isModerator: true,
+      })
+    );
+    await assertFails(
+      authedDb.collection('users').doc('user_123').update({
+        strikeCount: 0,
+        isBanned: false,
+      })
+    );
+    await assertFails(authedDb.collection('users').doc('user_123').delete());
+  });
+
+  it('users CANNOT read blockedAuthors subcollection or other users votes', async () => {
+    await testEnv.withSecurityRulesDisabled(async (adminContext) => {
+      const adminDb = adminContext.firestore();
+      await adminDb
+        .collection('users')
+        .doc('user_123')
+        .collection('blockedAuthors')
+        .doc('target_uid')
+        .set({ blockedAt: new Date() });
+      await adminDb
+        .collection('posts')
+        .doc('post_1')
+        .collection('votes')
+        .doc('other_user')
+        .set({ vote: true });
+    });
+
+    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
+    await assertFails(
+      authedDb.collection('users').doc('user_123').collection('blockedAuthors').doc('target_uid').get()
+    );
+    await assertFails(
+      authedDb.collection('posts').doc('post_1').collection('votes').doc('other_user').get()
+    );
+  });
+
+  it('clients cannot write pollVotes or rsvps directly', async () => {
+    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
+    await assertFails(
+      authedDb.collection('posts').doc('post_1').collection('pollVotes').doc('user_123').set({ optionIndex: 0 })
+    );
+    await assertFails(
+      authedDb.collection('posts').doc('post_1').collection('rsvps').doc('user_123').set({ isGoing: true })
     );
   });
 
@@ -189,12 +241,13 @@ describe('AnonU Firestore Security Rules', () => {
 
   it('users can only read notifications intended for them', async () => {
     await testEnv.withSecurityRulesDisabled(async (adminContext) => {
-      await adminContext.firestore().collection('notifications').doc('notif_1').set({
+      const adminDb = adminContext.firestore();
+      await adminDb.collection('notifications').doc('notif_1').set({
         recipientUid: 'user_123',
         message: 'Your post was upvoted',
         isRead: false,
       });
-      await adminContext.firestore().collection('notifications').doc('notif_2').set({
+      await adminDb.collection('notifications').doc('notif_2').set({
         recipientUid: 'other_user',
         message: 'Other alert',
         isRead: false,
@@ -221,7 +274,7 @@ describe('AnonU Firestore Security Rules', () => {
     const regularDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
     await assertFails(regularDb.collection('reports').doc('report_1').get());
 
-    const modDb = testEnv.authenticatedContext('mod_user', { email_verified: true, moderator: true }).firestore();
+    const modDb = testEnv.authenticatedContext('mod_user', { email_verified: true, isModerator: true }).firestore();
     await assertSucceeds(modDb.collection('reports').doc('report_1').get());
   });
 });
