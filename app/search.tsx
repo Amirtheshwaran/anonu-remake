@@ -15,6 +15,8 @@ import { AnonUConstants } from '../src/constants/config';
 import { PostModel } from '../src/types/post';
 import { useSearchPosts } from '../src/hooks/useSearch';
 import { useAuthStore } from '../src/stores/useAuthStore';
+import { useBlocks } from '../src/hooks/useBlocks';
+import { isPostBlocked } from '../src/utils/blocks';
 import { useVoteMutation, useUserVote } from '../src/hooks/useFeed';
 import { useVotePoll, useRepostMutation } from '../src/hooks/usePost';
 import { postService } from '../src/services/postService';
@@ -32,7 +34,9 @@ export default function SearchScreen() {
   const [activeQuery, setActiveQuery] = useState('');
   const [repostTarget, setRepostTarget] = useState<PostModel | null>(null);
 
-  const { data: results, isLoading } = useSearchPosts(activeQuery, selectedCampusId);
+  const { blocks } = useBlocks();
+  const { data, isLoading } = useSearchPosts(activeQuery, selectedCampusId);
+  const results = data?.filter((post) => !isPostBlocked(post, blocks));
   const repostMutation = useRepostMutation();
 
   const handleSearch = (term: string) => {

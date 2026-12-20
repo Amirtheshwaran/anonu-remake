@@ -68,7 +68,6 @@ describe('Phase 3: Feed Quality, Hot Decay & Outbox Resilience', () => {
         identity: 'anonymous',
         type: 'text',
         tags: ['study'],
-        imageUrls: [],
       });
 
       const queue = useOutboxStore.getState().queue;
@@ -84,7 +83,6 @@ describe('Phase 3: Feed Quality, Hot Decay & Outbox Resilience', () => {
         identity: 'anonymous',
         type: 'text',
         tags: [],
-        imageUrls: [],
       });
 
       const mockPublish = jest.fn().mockResolvedValue({ id: 'new_post_123' });
@@ -103,7 +101,6 @@ describe('Phase 3: Feed Quality, Hot Decay & Outbox Resilience', () => {
         identity: 'anonymous',
         type: 'text',
         tags: [],
-        imageUrls: [],
       });
 
       const mockFailingPublish = jest.fn().mockRejectedValue(new Error('Network offline'));

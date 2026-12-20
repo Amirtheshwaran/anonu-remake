@@ -133,7 +133,6 @@ export const resolveReport = onCall(async (request) => {
         commentId: targetCommentId,
         reason: reason || 'Community rules violation',
         strikeNumber: currentStrikes,
-        moderatorUid: uid,
         issuedAt: now,
       });
 

@@ -126,24 +126,20 @@ export default function ComposeScreen() {
     setType('image');
   };
 
-  const uploadImages = async (): Promise<string[]> => {
-    if (!user || images.length === 0) return [];
-    const downloadUrls: string[] = [];
+  // Stages images under uploads/{uid}/ and returns their file names. createPost
+  // moves them to a path that does not name the author.
+  const stageImages = async (): Promise<string[]> => {
+    if (!user) return [];
+    const names: string[] = [];
 
-    for (let i = 0; i < images.length; i++) {
-      const uri = images[i];
-      const filename = `temp_${Date.now()}_${i}.jpg`;
-      const ref = storage().ref(`uploads/${user.uid}/${filename}`);
-
-      // Read blob and upload
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      await ref.put(blob, { contentType: 'image/jpeg' });
-      const url = await ref.getDownloadURL();
-      downloadUrls.push(url);
+    for (const [i, uri] of images.entries()) {
+      const name = `${Date.now()}_${i}.jpg`;
+      const blob = await (await fetch(uri)).blob();
+      await storage().ref(`uploads/${user.uid}/${name}`).put(blob, { contentType: 'image/jpeg' });
+      names.push(name);
     }
 
-    return downloadUrls;
+    return names;
   };
 
   const handlePublish = async () => {
@@ -151,7 +147,7 @@ export default function ComposeScreen() {
     setLoading(true);
 
     try {
-      const uploadedUrls = await uploadImages();
+      const stagedImages = await stageImages();
 
       let pollData = undefined;
       if (type === 'poll') {
@@ -190,10 +186,10 @@ export default function ComposeScreen() {
       await postService.createPost({
         content: content.trim(),
         identity,
-        type: uploadedUrls.length > 0 ? 'image' : type === 'poll' ? 'poll' : type === 'event' ? 'event' : 'text',
+        type: stagedImages.length > 0 ? 'image' : type === 'poll' ? 'poll' : type === 'event' ? 'event' : 'text',
         channel,
         tags: selectedTags,
-        imageUrls: uploadedUrls,
+        stagedImages,
         poll: pollData,
         eventData,
         timeLimitHours,
@@ -213,9 +209,8 @@ export default function ComposeScreen() {
         useOutboxStore.getState().enqueue({
           content: content.trim(),
           identity,
-          type: type === 'poll' ? 'poll' : images.length > 0 ? 'image' : 'text',
+          type: type === 'poll' ? 'poll' : 'text',
           tags: selectedTags,
-          imageUrls: [],
           poll:
             type === 'poll'
               ? { options: pollOptions.filter(Boolean), durationHours: 24 }
@@ -225,7 +220,9 @@ export default function ComposeScreen() {
 
         Alert.alert(
           'Saved to Outbox',
-          'You appear to be offline. Your publication has been saved to your outbox and will automatically publish once campus network connectivity is restored.',
+          images.length > 0
+            ? 'You appear to be offline. Your text is saved and will publish when you reconnect, but the images were not kept.'
+            : 'You appear to be offline. Your post is saved and will publish when you reconnect.',
           [{ text: 'OK', onPress: () => router.back() }]
         );
       } else {

@@ -76,6 +76,5 @@ export interface UserStrike {
   postId?: string | null;
   reason: string;
   strikeNumber: number;
-  moderatorUid: string;
   issuedAt: Date;
 }

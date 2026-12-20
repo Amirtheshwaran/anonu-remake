@@ -6,80 +6,56 @@ interface BlockAuthorData {
   commentId?: string;
 }
 
-const MAX_BATCH_OPS = 450;
-
+/**
+ * Adds an entry to the caller's block list.
+ *
+ * The client can read this list, so an entry only ever holds what the caller can
+ * already see: the post, the pseudonym inside one thread, or a public profile.
+ * Hiding everything an anonymous author wrote would tell the blocker which other
+ * posts are theirs, including any they signed with their real name.
+ */
 export const blockAuthor = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'User must be signed in to block an author.');
   }
 
-  const blockerUid = request.auth.uid;
-  const data: BlockAuthorData = request.data || {};
-
-  if (!data.postId && !data.commentId) {
+  const { uid } = request.auth;
+  const { postId, commentId } = (request.data || {}) as BlockAuthorData;
+  const isComment = typeof commentId === 'string' && commentId.length > 0;
+  const contentId = isComment ? commentId : postId;
+  if (typeof contentId !== 'string' || !contentId) {
     throw new HttpsError('invalid-argument', 'Must provide either postId or commentId.');
   }
 
   const db = admin.firestore();
-  let targetAuthorUid: string | null = null;
-  const directPostId = typeof data.postId === 'string' ? data.postId : null;
+  const [contentSnap, authorSnap] = await Promise.all([
+    db.collection(isComment ? 'comments' : 'posts').doc(contentId).get(),
+    db.collection(isComment ? 'commentAuthors' : 'postAuthors').doc(contentId).get(),
+  ]);
 
-  if (directPostId) {
-    const authorSnap = await db.collection('postAuthors').doc(directPostId).get();
-    if (authorSnap.exists) {
-      targetAuthorUid = authorSnap.data()?.uid || null;
-    }
-  } else if (typeof data.commentId === 'string') {
-    const commentAuthorSnap = await db.collection('commentAuthors').doc(data.commentId).get();
-    if (commentAuthorSnap.exists) {
-      targetAuthorUid = commentAuthorSnap.data()?.uid || null;
-    }
+  const content = contentSnap.data();
+  if (!content) {
+    throw new HttpsError('not-found', 'That content no longer exists.');
   }
-
-  if (!targetAuthorUid) {
-    throw new HttpsError('not-found', 'Could not locate author record to block.');
-  }
-
-  if (targetAuthorUid === blockerUid) {
+  if (authorSnap.data()?.uid === uid) {
     throw new HttpsError('invalid-argument', 'You cannot block yourself.');
   }
 
-  const now = admin.firestore.FieldValue.serverTimestamp();
+  const blocks = db.collection('users').doc(uid).collection('blocks');
+  const blockedAt = admin.firestore.FieldValue.serverTimestamp();
 
-  // Stored in server-only blockedAuthors (rules deny client reads/writes to prevent UID disclosure)
-  await db
-    .collection('users')
-    .doc(blockerUid)
-    .collection('blockedAuthors')
-    .doc(targetAuthorUid)
-    .set({
-      blockedAt: now,
-    });
-
-  // Snapshot existing posts by this author into the blocker's private blockedPosts list
-  const authoredPostsSnap = await db
-    .collection('postAuthors')
-    .where('uid', '==', targetAuthorUid)
-    .get();
-
-  const postIds = new Set<string>(authoredPostsSnap.docs.map((doc) => doc.id));
-  if (directPostId) {
-    postIds.add(directPostId);
+  if (content.identity === 'identified' && content.authorProfileId) {
+    await blocks
+      .doc(`profile_${content.authorProfileId}`)
+      .set({ kind: 'profile', profileId: content.authorProfileId, blockedAt });
+  } else if (isComment) {
+    const { postId: threadId, pseudonym = 'Campus Member' } = content;
+    await blocks
+      .doc(`thread_${threadId}_${pseudonym.replace(/\W+/g, '-')}`)
+      .set({ kind: 'thread', postId: threadId, pseudonym, blockedAt });
+  } else {
+    await blocks.doc(`post_${contentId}`).set({ kind: 'post', postId: contentId, blockedAt });
   }
 
-  const refs = Array.from(postIds);
-  for (let i = 0; i < refs.length; i += MAX_BATCH_OPS) {
-    const batch = db.batch();
-    for (const postId of refs.slice(i, i + MAX_BATCH_OPS)) {
-      const ref = db
-        .collection('users')
-        .doc(blockerUid)
-        .collection('blockedPosts')
-        .doc(postId);
-      batch.set(ref, { postId, blockedAt: now });
-    }
-    await batch.commit();
-  }
-
-  return { success: true, blockedCount: refs.length };
+  return { success: true };
 });

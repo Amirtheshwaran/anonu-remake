@@ -1,9 +1,10 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
-import { MAX_POST_LENGTH, MAX_TAGS, MAX_IMAGES, MAX_POLL_OPTIONS } from '../constants';
+import { MAX_POST_LENGTH, MAX_TAGS, MAX_POLL_OPTIONS } from '../constants';
+import { requireMember } from '../utils/member';
+import { deletePostImages, publishStagedImages } from '../utils/postImages';
 import { generatePostPseudonym } from '../utils/pseudonym';
 import { checkRateLimit } from '../utils/rateLimit';
-import { getCampusByEmail } from '../utils/campus';
 import { screenContent } from '../utils/moderation';
 
 interface CreatePostData {
@@ -12,7 +13,7 @@ interface CreatePostData {
   type: 'text' | 'poll' | 'image' | 'event';
   channel?: string;
   tags?: string[];
-  imageUrls?: string[];
+  stagedImages?: string[];
   poll?: {
     options: string[];
     durationHours?: number;
@@ -25,18 +26,11 @@ interface CreatePostData {
   timeLimitHours?: number | null;
 }
 
+const POST_TYPES = ['text', 'poll', 'image', 'event'];
+const IDENTITIES = ['anonymous', 'identified'];
+
 export const createPost = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError('unauthenticated', 'User must be signed in to post.');
-  }
-
-  const { uid, token } = request.auth;
-
-  // Enforce email verification (allow bypass in test/emulator if specified)
-  const isEmulated = process.env.FUNCTIONS_EMULATOR === 'true';
-  if (!token.email_verified && !isEmulated) {
-    throw new HttpsError('permission-denied', 'University email must be verified before posting.');
-  }
+  const { uid, campusId } = await requireMember(request);
 
   // Rate limit: 10 posts per hour
   await checkRateLimit(uid, 'post', 10);
@@ -51,51 +45,17 @@ export const createPost = onCall(async (request) => {
     throw new HttpsError('invalid-argument', `Post exceeds max length of ${MAX_POST_LENGTH} characters.`);
   }
 
+  if (!IDENTITIES.includes(data.identity) || !POST_TYPES.includes(data.type)) {
+    throw new HttpsError('invalid-argument', 'Unknown post type or identity.');
+  }
+
   const db = admin.firestore();
-  const userDoc = await db.collection('users').doc(uid).get();
-  const userData = userDoc.data() || {};
-
-  // Check strike penalties: Ban or Timeout
-  if (userData.isBanned) {
-    throw new HttpsError(
-      'permission-denied',
-      'Your account has been permanently suspended for repeated policy violations.'
-    );
-  }
-
-  if (userData.timeoutUntil) {
-    const timeoutDate = userData.timeoutUntil.toDate
-      ? userData.timeoutUntil.toDate()
-      : new Date(userData.timeoutUntil);
-    if (timeoutDate > new Date()) {
-      throw new HttpsError(
-        'permission-denied',
-        `Your posting privileges are suspended until ${timeoutDate.toLocaleString()} due to active strikes.`
-      );
-    }
-  }
-
-  // Verify onboarding and rules acceptance
-  if (!userData.rulesAcceptedAt && !isEmulated) {
-    throw new HttpsError('failed-precondition', 'Community rules must be accepted before posting.');
-  }
 
   // Run automated screening (PII regex, crisis signals, toxicity)
   const screening = screenContent(content);
   const isHidden = screening.action === 'auto_hide';
 
-  // Derive or extract campusId
-  let campusId = userData.campusId;
-  if (!campusId && token.email) {
-    const campus = getCampusByEmail(token.email);
-    campusId = campus ? campus.campusId : 'uncc';
-  }
-  if (!campusId) {
-    campusId = 'uncc';
-  }
-
   const tags = (data.tags || []).slice(0, MAX_TAGS).map((t) => t.toLowerCase().trim().replace(/^#/, ''));
-  const imageUrls = (data.imageUrls || []).slice(0, MAX_IMAGES);
 
   // Validate Poll
   let pollData = null;
@@ -165,8 +125,9 @@ export const createPost = onCall(async (request) => {
   const postRef = db.collection('posts').doc();
   const postId = postRef.id;
 
-  // Generate deterministic pseudonym for this thread
-  const pseudonym = generatePostPseudonym(uid, postId);
+  // One mask per person per thread. Signed posts carry none: the author's
+  // anonymous comments below would share it and give them away.
+  const pseudonym = data.identity === 'anonymous' ? generatePostPseudonym(uid, postId) : null;
 
   // Handle identified profile
   let displayName: string | null = null;
@@ -183,10 +144,11 @@ export const createPost = onCall(async (request) => {
     }
   }
 
+  const imageUrls = await publishStagedImages(uid, postId, data.stagedImages);
   const now = admin.firestore.FieldValue.serverTimestamp();
 
   // Transaction: write private author mapping and public post document
-  await db.runTransaction(async (transaction) => {
+  const writePost = db.runTransaction(async (transaction) => {
     // 1. Private author mapping (restricted to Admin/Functions)
     const authorRef = db.collection('postAuthors').doc(postId);
     transaction.set(authorRef, {
@@ -220,8 +182,6 @@ export const createPost = onCall(async (request) => {
       expiresAt,
       isHidden,
       isRepost: false,
-      moderationSeverity: screening.severity,
-      moderationReason: screening.flagReason || null,
     });
 
     // 3. Increment author's post count in private user document
@@ -235,6 +195,13 @@ export const createPost = onCall(async (request) => {
       { merge: true }
     );
   });
+
+  try {
+    await writePost;
+  } catch (err) {
+    if (imageUrls.length > 0) await deletePostImages(postId);
+    throw err;
+  }
 
   // 4. If flagged or crisis, enqueue report for moderators
   if (screening.action !== 'publish' || screening.isCrisis) {

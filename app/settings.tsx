@@ -60,7 +60,7 @@ export default function SettingsScreen() {
     hapticFeedback.warning();
     Alert.alert(
       'Delete Account Permanently?',
-      'All your campus verification status, bookmarks, and private settings will be permanently erased. This cannot be undone.',
+      'Your account, profile, bookmarks and images will be erased. Your posts are removed and your comments will read "[deleted]". This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -511,7 +511,7 @@ export default function SettingsScreen() {
             ⚠️ DANGER ZONE: DELETE ACCOUNT
           </Text>
           <Text style={[styles.bodyText, { color: theme.textPrimary }]}>
-            Deleting your account removes your Firebase Auth record, private user document, bookmarks, and block lists. Some moderation records and authored content mappings may remain until full cascading deletion is implemented on the backend. This action cannot be reversed.
+            Deleting your account erases your profile, bookmarks, block list and images. Your posts are removed and your comments will read &quot;[deleted]&quot;. Moderation log entries stay, without your name or email. This cannot be undone.
           </Text>
           <View style={{ height: 10 }} />
           <BrutalistButton

@@ -199,6 +199,7 @@ export const postService = {
     const snap = await firestore()
       .collection('comments')
       .where('postId', '==', postId)
+      .where('isHidden', '==', false)
       .orderBy('createdAt', 'asc')
       .get();
 
@@ -211,7 +212,8 @@ export const postService = {
     type: PostType;
     channel?: string;
     tags?: string[];
-    imageUrls?: string[];
+    /** File names already uploaded to uploads/{uid}/. The server publishes them. */
+    stagedImages?: string[];
     poll?: {
       options: string[];
       durationHours?: number;
@@ -451,25 +453,18 @@ export const postService = {
   async blockAuthor(params: { postId?: string; commentId?: string }) {
     const fn = functions().httpsCallable('blockAuthor');
     const result = await fn(params);
-    return result.data as { success: boolean; message: string };
-  },
-
-  async unblockAuthor(params: { targetUid?: string; postId?: string }) {
-    const fn = functions().httpsCallable('unblockAuthor');
-    const result = await fn(params);
     return result.data as { success: boolean };
   },
 
-  subscribeBlockedPosts(uid: string, callback: (blockedPostIds: Set<string>) => void) {
+  subscribeBlocks(uid: string, callback: (entries: Array<Record<string, any>>) => void) {
     return firestore()
       .collection('users')
       .doc(uid)
-      .collection('blockedPosts')
-      .onSnapshot((snap) => {
-        const ids = new Set<string>();
-        snap.forEach((doc) => ids.add(doc.id));
-        callback(ids);
-      });
+      .collection('blocks')
+      .onSnapshot(
+        (snap) => callback(snap.docs.map((doc) => doc.data())),
+        (err) => console.warn('Block list listener error:', err)
+      );
   },
 
   async submitAppeal(strikeId: string, explanation: string) {

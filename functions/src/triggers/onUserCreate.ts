@@ -11,7 +11,7 @@ export const onUserCreate = authUser().onCreate(async (user) => {
 
   const pseudonym = generatePermanentPseudonym(uid);
   const campus = getCampusByEmail(email);
-  const campusId = campus ? campus.campusId : 'uncc'; // fallback default
+  const campusId = campus ? campus.campusId : null; // guests browse without one
 
   const batch = db.batch();
 

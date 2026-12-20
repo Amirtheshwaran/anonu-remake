@@ -28,3 +28,4 @@ export const MAX_POLL_OPTIONS = 4;
 export const MAX_TAGS = 5;
 export const MAX_IMAGES = 4;
 export const AUTO_HIDE_THRESHOLD = -5;
+export const MOODS = ['🔥', '😊', '😐', '😓', '😞', '😴'];
