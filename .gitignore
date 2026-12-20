@@ -5,7 +5,6 @@ functions/lib/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
-package-lock.json
 
 # Expo & React Native
 .expo/

@@ -9,6 +9,8 @@
     "web": "expo start --web",
     "test:unit": "jest --testPathPattern=tests/unit --runInBand",
     "test:rules": "jest --testPathPattern=tests/rules --runInBand",
+    "test:functions": "jest --testPathPattern=tests/functions --runInBand",
+    "test:emulators": "npx --yes firebase-tools@14.27.0 emulators:exec --project demo-anonu --only auth,firestore,storage \"npm run test:rules && npm run test:functions\"",
     "migrate:dry": "ts-node scripts/migrate-author-uids.ts",
     "migrate:live": "ts-node scripts/migrate-author-uids.ts --live",
     "seed:emulator": "ts-node scripts/seed-emulator.ts",

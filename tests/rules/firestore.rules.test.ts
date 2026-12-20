@@ -36,14 +36,51 @@ describe('AnonU Firestore Security Rules', () => {
     }
   });
 
+  const dbFor = (uid: string, token: Record<string, unknown> = {}) =>
+    testEnv.authenticatedContext(uid, { email_verified: true, ...token }).firestore();
+
+  const seed = (docs: Record<string, Record<string, unknown>>) =>
+    testEnv.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await Promise.all(Object.entries(docs).map(([path, data]) => adminDb.doc(path).set(data)));
+    });
+
   it('unauthenticated users cannot read posts', async () => {
     const unauthedDb = testEnv.unauthenticatedContext().firestore();
     await assertFails(unauthedDb.collection('posts').get());
   });
 
-  it('signed-in users can read public posts', async () => {
-    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
-    await assertSucceeds(authedDb.collection('posts').get());
+  it('signed-in users can list visible posts, but not hidden ones', async () => {
+    const posts = dbFor('user_123').collection('posts');
+    await assertSucceeds(posts.where('isHidden', '==', false).get());
+    await assertFails(posts.get());
+    await assertFails(posts.where('isHidden', '==', true).get());
+  });
+
+  it('hidden posts open only for moderators and their author', async () => {
+    await seed({
+      'posts/hidden': { isHidden: true, content: 'call me on 704 555 0100' },
+      'postAuthors/hidden': { uid: 'author' },
+    });
+    await assertFails(dbFor('user_123').doc('posts/hidden').get());
+    await assertSucceeds(dbFor('author').doc('posts/hidden').get());
+    await assertSucceeds(dbFor('mod', { isModerator: true }).doc('posts/hidden').get());
+  });
+
+  it('a missing post reads as missing instead of forbidden', async () => {
+    await assertSucceeds(dbFor('user_123').doc('posts/nope').get());
+  });
+
+  it('hidden comments are for moderators only', async () => {
+    await seed({
+      'comments/shown': { postId: 'p', isHidden: false },
+      'comments/hidden': { postId: 'p', isHidden: true },
+    });
+    const comments = dbFor('user_123').collection('comments').where('postId', '==', 'p');
+    await assertSucceeds(comments.where('isHidden', '==', false).get());
+    await assertFails(comments.get());
+    await assertFails(dbFor('user_123').doc('comments/hidden').get());
+    await assertSucceeds(dbFor('mod', { isModerator: true }).doc('comments/hidden').get());
   });
 
   it('regular users cannot read postAuthors private mapping', async () => {
@@ -87,31 +124,34 @@ describe('AnonU Firestore Security Rules', () => {
     );
   });
 
-  it('verified users can vote on a post in the votes subcollection', async () => {
-    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
-    await assertSucceeds(
-      authedDb.collection('posts').doc('post_1').collection('votes').doc('user_123').set({
-        vote: true,
-      })
-    );
-  });
+  describe('voting', () => {
+    const vote = (uid: string, token = {}, voter = uid) =>
+      dbFor(uid, token).doc(`posts/post_1/votes/${voter}`).set({ vote: true });
 
-  it('users cannot cast votes on behalf of another user UID', async () => {
-    const authedDb = testEnv.authenticatedContext('user_123', { email_verified: true }).firestore();
-    await assertFails(
-      authedDb.collection('posts').doc('post_1').collection('votes').doc('other_user_456').set({
-        vote: true,
+    beforeEach(() =>
+      seed({
+        'posts/post_1': { campusId: 'uncc', isHidden: false },
+        'users/local': { campusId: 'uncc' },
+        'users/banned': { campusId: 'uncc', isBanned: true },
+        'users/visitor': { campusId: 'duke' },
       })
     );
-  });
 
-  it('unverified users cannot vote', async () => {
-    const unverifiedDb = testEnv.authenticatedContext('user_unverified', { email_verified: false }).firestore();
-    await assertFails(
-      unverifiedDb.collection('posts').doc('post_1').collection('votes').doc('user_unverified').set({
-        vote: true,
-      })
-    );
+    it('works for verified students on the same campus', async () => {
+      await assertSucceeds(vote('local'));
+    });
+
+    it('is refused for unverified, banned and off-campus accounts', async () => {
+      await assertFails(vote('local', { email_verified: false }));
+      await assertFails(vote('banned'));
+      await assertFails(vote('visitor'));
+    });
+
+    it('cannot be cast for someone else or on a hidden post', async () => {
+      await assertFails(vote('local', {}, 'banned'));
+      await seed({ 'posts/post_1': { campusId: 'uncc', isHidden: true } });
+      await assertFails(vote('local'));
+    });
   });
 
   it('users cannot read other users poll votes in pollVotes subcollection', async () => {
@@ -190,6 +230,15 @@ describe('AnonU Firestore Security Rules', () => {
     await assertFails(
       authedDb.collection('posts').doc('post_1').collection('votes').doc('other_user').get()
     );
+  });
+
+  it('users can read and remove their own blocks, but not add them', async () => {
+    await seed({ 'users/user_123/blocks/post_1': { kind: 'post', postId: '1' } });
+    const blocks = dbFor('user_123').collection('users/user_123/blocks');
+    await assertSucceeds(blocks.get());
+    await assertFails(dbFor('other').collection('users/user_123/blocks').get());
+    await assertFails(blocks.doc('post_2').set({ kind: 'post', postId: '2' }));
+    await assertSucceeds(blocks.doc('post_1').delete());
   });
 
   it('clients cannot write pollVotes or rsvps directly', async () => {
