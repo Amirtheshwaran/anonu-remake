@@ -52,7 +52,7 @@ export const PostCard: React.FC<PostCardProps> = ({
 }) => {
   const isAnon = post.identity === 'anonymous';
   const authorName = isAnon ? post.pseudonym : post.displayName || post.pseudonym;
-  const avatarBgColor = PseudonymService.colorForPseudonym(post.pseudonym);
+  const avatarBgColor = PseudonymService.colorForPseudonym(authorName);
 
   // Expiry calculation
   const getExpiryLabel = (expiresAt: Date) => {
@@ -125,7 +125,7 @@ export const PostCard: React.FC<PostCardProps> = ({
             />
           ) : (
             <Text style={styles.avatarInitials}>
-              {post.pseudonym
+              {authorName
                 .split(' ')
                 .map((w) => (w ? w[0] : ''))
                 .slice(0, 2)

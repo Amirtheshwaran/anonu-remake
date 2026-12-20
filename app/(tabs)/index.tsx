@@ -17,7 +17,8 @@ import { DEFAULT_CAMPUSES } from '../../src/constants/campuses';
 import { CAMPUS_CHANNELS } from '../../src/constants/channels';
 import { FeedSort, PostModel } from '../../src/types/post';
 import { useInfiniteFeed, useVoteMutation, useUserVote } from '../../src/hooks/useFeed';
-import { useBlockedPosts } from '../../src/hooks/useBlockedPosts';
+import { useBlocks } from '../../src/hooks/useBlocks';
+import { blockMessage } from '../../src/utils/blocks';
 import { useMoodBoard, useCheckInMood } from '../../src/hooks/useMood';
 import {
   useRepostMutation,
@@ -47,7 +48,7 @@ export default function FeedScreen() {
   const [selectedSort, setSelectedSort] = useState<FeedSort>('hot');
   const [selectedChannel, setSelectedChannel] = useState<string>('All');
 
-  const { blockedPostIds, blockAuthor } = useBlockedPosts();
+  const { blocks, blockAuthor } = useBlocks();
   const outboxQueue = useOutboxStore((s) => s.queue);
   const processOutbox = useOutboxStore((s) => s.processQueue);
 
@@ -59,7 +60,7 @@ export default function FeedScreen() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteFeed(selectedSort, selectedCampusId, blockedPostIds, selectedChannel);
+  } = useInfiniteFeed(selectedSort, selectedCampusId, blocks, selectedChannel);
 
   const posts = infiniteData?.pages.flatMap((page) => page.posts) || [];
   const { counts: moodCounts } = useMoodBoard(selectedCampusId);
@@ -74,7 +75,6 @@ export default function FeedScreen() {
         identity: item.identity,
         type: item.type,
         tags: item.tags,
-        imageUrls: item.imageUrls,
         poll: item.poll,
         timeLimitHours: item.timeLimitHours,
       });
@@ -432,11 +432,11 @@ export default function FeedScreen() {
         </Pressable>
       </Modal>
 
-      {/* Zero-Knowledge User Block Dialog */}
+      {/* Block Dialog */}
       <BrutalistDialog
         visible={blockTargetPost !== null}
         title="BLOCK THIS USER?"
-        message="All current and future publications and replies from this author will be hidden from your feed and campus discussions. This action is zero-knowledge: the author will not be notified."
+        message={blockMessage(blockTargetPost)}
         confirmLabel="BLOCK USER"
         confirmColor={AnonUTheme.downvoteRed}
         onConfirm={handleConfirmBlock}

@@ -28,7 +28,8 @@ import {
   useRsvpMutation,
 } from '../../src/hooks/usePost';
 import { useVoteMutation, useUserVote } from '../../src/hooks/useFeed';
-import { useBlockedPosts } from '../../src/hooks/useBlockedPosts';
+import { useBlocks } from '../../src/hooks/useBlocks';
+import { blockMessage, isCommentBlocked } from '../../src/utils/blocks';
 import { useAuthStore } from '../../src/stores/useAuthStore';
 import { postService } from '../../src/services/postService';
 import { PseudonymService } from '../../src/services/pseudonymService';
@@ -43,7 +44,7 @@ export default function PostThreadScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
 
-  const { blockAuthor } = useBlockedPosts();
+  const { blocks, blockAuthor } = useBlocks();
   const { data: post, isLoading: postLoading } = usePost(id);
   const { data: comments, isLoading: commentsLoading } = useComments(id);
   const { data: userVote } = useUserVote(id, user?.uid);
@@ -166,7 +167,7 @@ export default function PostThreadScreen() {
     }
   };
 
-  if (postLoading || !post) {
+  if (postLoading) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.center}>
@@ -176,10 +177,27 @@ export default function PostThreadScreen() {
     );
   }
 
+  // Deleted, or hidden by a moderator: the rules refuse the read.
+  if (!post) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.center}>
+          <Text style={styles.emptyTitle}>THIS POST IS NO LONGER AVAILABLE</Text>
+          <BrutalistButton
+            text="GO BACK"
+            style={{ alignSelf: 'center', marginTop: 14 }}
+            onPress={() => router.back()}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // Organize nested comments (root comments and replies)
-  const rootComments = (comments || []).filter((c) => !c.parentCommentId);
+  const visibleComments = (comments || []).filter((c) => !isCommentBlocked(c, blocks));
+  const rootComments = visibleComments.filter((c) => !c.parentCommentId);
   const repliesMap: Record<string, CommentModel[]> = {};
-  (comments || []).forEach((c) => {
+  visibleComments.forEach((c) => {
     if (c.parentCommentId) {
       if (!repliesMap[c.parentCommentId]) repliesMap[c.parentCommentId] = [];
       repliesMap[c.parentCommentId].push(c);
@@ -421,7 +439,7 @@ export default function PostThreadScreen() {
         <BrutalistDialog
           visible={postBlockConfirmVisible}
           title="BLOCK THIS USER?"
-          message="All current and future publications and replies from this author will be hidden from your feed and campus discussions. This action is zero-knowledge: the author will not be notified."
+          message={blockMessage(post)}
           confirmLabel="BLOCK USER"
           confirmColor={AnonUTheme.downvoteRed}
           onConfirm={handleConfirmPostBlock}
@@ -548,7 +566,7 @@ export default function PostThreadScreen() {
         <BrutalistDialog
           visible={commentBlockConfirmVisible}
           title="BLOCK THIS USER?"
-          message="All current and future publications and replies from this author will be hidden from your feed and campus discussions. This action is zero-knowledge: the author will not be notified."
+          message={blockMessage(commentOptionsTarget)}
           confirmLabel="BLOCK USER"
           confirmColor={AnonUTheme.downvoteRed}
           onConfirm={handleConfirmCommentBlock}
@@ -632,7 +650,7 @@ function CommentCard({
 }) {
   const isAnon = comment.identity === 'anonymous';
   const name = isAnon ? comment.pseudonym : comment.displayName || comment.pseudonym;
-  const avatarBg = PseudonymService.colorForPseudonym(comment.pseudonym);
+  const avatarBg = PseudonymService.colorForPseudonym(name);
 
   return (
     <BrutalistCard

@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { MAX_COMMENT_LENGTH } from '../constants';
+import { requireMember, requireOpenPost } from '../utils/member';
 import { generatePostPseudonym } from '../utils/pseudonym';
 import { checkRateLimit } from '../utils/rateLimit';
 import { screenContent } from '../utils/moderation';
@@ -13,43 +14,12 @@ interface CreateCommentData {
 }
 
 export const createComment = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError('unauthenticated', 'User must be signed in to comment.');
-  }
-
-  const { uid, token } = request.auth;
-  const isEmulated = process.env.FUNCTIONS_EMULATOR === 'true';
-  if (!token.email_verified && !isEmulated) {
-    throw new HttpsError('permission-denied', 'University email must be verified before commenting.');
-  }
+  const { uid, campusId } = await requireMember(request);
 
   // Rate limit: 40 comments per hour
   await checkRateLimit(uid, 'comment', 40);
 
   const db = admin.firestore();
-
-  // Check strike penalties
-  const userDoc = await db.collection('users').doc(uid).get();
-  const userData = userDoc.data() || {};
-
-  if (userData.isBanned) {
-    throw new HttpsError(
-      'permission-denied',
-      'Your account has been permanently suspended for repeated policy violations.'
-    );
-  }
-
-  if (userData.timeoutUntil) {
-    const timeoutDate = userData.timeoutUntil.toDate
-      ? userData.timeoutUntil.toDate()
-      : new Date(userData.timeoutUntil);
-    if (timeoutDate > new Date()) {
-      throw new HttpsError(
-        'permission-denied',
-        `Your commenting privileges are suspended until ${timeoutDate.toLocaleString()} due to active strikes.`
-      );
-    }
-  }
 
   const data: CreateCommentData = request.data;
   const content = (data.content || '').trim();
@@ -60,21 +30,15 @@ export const createComment = onCall(async (request) => {
   if (!content) {
     throw new HttpsError('invalid-argument', 'Comment content cannot be empty.');
   }
+  if (data.identity !== 'anonymous' && data.identity !== 'identified') {
+    throw new HttpsError('invalid-argument', 'Unknown identity.');
+  }
   if (content.length > MAX_COMMENT_LENGTH) {
     throw new HttpsError('invalid-argument', `Comment exceeds max length of ${MAX_COMMENT_LENGTH} characters.`);
   }
 
   const postRef = db.collection('posts').doc(data.postId);
-  const postSnap = await postRef.get();
-
-  if (!postSnap.exists) {
-    throw new HttpsError('not-found', 'Post not found.');
-  }
-
-  const postData = postSnap.data() || {};
-  if (postData.isHidden) {
-    throw new HttpsError('failed-precondition', 'Cannot comment on a hidden post.');
-  }
+  const postData = requireOpenPost((await postRef.get()).data(), campusId);
 
   // Screen comment
   const screening = screenContent(content);
@@ -83,8 +47,9 @@ export const createComment = onCall(async (request) => {
   const commentRef = db.collection('comments').doc();
   const commentId = commentRef.id;
 
-  // Use same thread pseudonym for consistency within the post
-  const pseudonym = generatePostPseudonym(uid, data.postId);
+  // One mask per person per thread. Signed comments carry none: storing it next
+  // to a real name would unmask that person's anonymous comments in the thread.
+  const pseudonym = data.identity === 'anonymous' ? generatePostPseudonym(uid, data.postId) : null;
 
   let displayName: string | null = null;
   let authorProfileId: string | null = null;
@@ -98,7 +63,6 @@ export const createComment = onCall(async (request) => {
   }
 
   const now = admin.firestore.FieldValue.serverTimestamp();
-  const campusId = postData.campusId || 'uncc';
 
   await db.runTransaction(async (transaction) => {
     // 1. Private comment author mapping
@@ -167,7 +131,7 @@ export const createComment = onCall(async (request) => {
 
     // Only notify if author is not commenting on their own content
     if (targetUid && targetUid !== uid && !isHidden) {
-      const actorLabel = data.identity === 'identified' && displayName ? displayName : pseudonym;
+      const actorLabel = pseudonym || displayName || 'Campus Member';
       const message = notifType === 'reply'
         ? `@${actorLabel} replied to your comment: "${content.slice(0, 50)}"`
         : `@${actorLabel} commented on your post: "${content.slice(0, 50)}"`;
@@ -177,6 +141,7 @@ export const createComment = onCall(async (request) => {
         type: notifType,
         message,
         postId: data.postId,
+        commentId,
         postPreview: postData.content ? postData.content.slice(0, 60) : null,
         isRead: false,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),

@@ -1,25 +1,18 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
+import { MOODS } from '../constants';
+import { requireMember } from '../utils/member';
 
 interface CheckInMoodData {
   mood: string;
 }
 
 export const checkInMood = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError('unauthenticated', 'User must be signed in.');
-  }
+  const { uid, campusId } = await requireMember(request);
 
-  const { uid, token } = request.auth;
-  const isEmulated = process.env.FUNCTIONS_EMULATOR === 'true';
-  if (!token.email_verified && !isEmulated) {
-    throw new HttpsError('permission-denied', 'University email must be verified to check in.');
-  }
-
-  const data: CheckInMoodData = request.data;
-  const mood = (data.mood || '').trim();
-  if (!mood) {
-    throw new HttpsError('invalid-argument', 'Mood cannot be empty.');
+  const { mood } = (request.data || {}) as CheckInMoodData;
+  if (!MOODS.includes(mood)) {
+    throw new HttpsError('invalid-argument', 'Pick one of the listed moods.');
   }
 
   const db = admin.firestore();
@@ -55,8 +48,6 @@ export const checkInMood = onCall(async (request) => {
       longestStreak = Math.max(oldLongest, 1);
     }
 
-    const campusId = userData.campusId || 'uncc';
-
     // 1. Update user's private document
     transaction.set(
       userRef,
@@ -70,41 +61,28 @@ export const checkInMood = onCall(async (request) => {
       { merge: true }
     );
 
-    // 2. Increment aggregated daily count (anonymous aggregate counter scoped by campus)
-    const dailyRef = db.collection('moodDaily').doc(`${campusId}_${todayStr}`);
+    // 2. Move this person's count on the public board. A second check-in on the
+    // same day changes their answer instead of adding another one.
+    const { increment, serverTimestamp } = admin.firestore.FieldValue;
+    const previousMood = lastMoodDate === todayStr ? (userData.lastMood as string) : null;
+    if (previousMood === mood) return;
+
+    const counts: Record<string, FirebaseFirestore.FieldValue> = { [mood]: increment(1) };
+    if (previousMood) counts[previousMood] = increment(-1);
+
     transaction.set(
-      dailyRef,
-      {
-        campusId,
-        date: todayStr,
-        [`counts.${mood}`]: admin.firestore.FieldValue.increment(1),
-        totalCheckins: admin.firestore.FieldValue.increment(1),
-      },
+      db.collection('moodDaily').doc(`${campusId}_${todayStr}`),
+      { campusId, date: todayStr, counts, totalCheckins: increment(previousMood ? 0 : 1) },
       { merge: true }
     );
 
-    // 3. Increment live mood counter scoped by campus
-    const liveRef = db.collection('moodLive').doc(campusId);
-    transaction.set(
-      liveRef,
-      {
-        campusId,
-        [`counts.${mood}`]: admin.firestore.FieldValue.increment(1),
-        lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
-
-    // Legacy fallback doc for backwards compatibility
-    const fallbackRef = db.collection('moodLive').doc('current');
-    transaction.set(
-      fallbackRef,
-      {
-        [`counts.${mood}`]: admin.firestore.FieldValue.increment(1),
-        lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
+    for (const docId of [campusId, 'current']) {
+      transaction.set(
+        db.collection('moodLive').doc(docId),
+        { counts, lastUpdated: serverTimestamp() },
+        { merge: true }
+      );
+    }
   });
 
   return { success: true, currentStreak, longestStreak };

@@ -1,5 +1,6 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
+import { requireMember, requireOpenPost } from '../utils/member';
 
 interface VotePollData {
   postId: string;
@@ -7,19 +8,11 @@ interface VotePollData {
 }
 
 export const votePoll = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError('unauthenticated', 'User must be signed in to vote on a poll.');
-  }
-
-  const { uid, token } = request.auth;
-  const isEmulated = process.env.FUNCTIONS_EMULATOR === 'true';
-  if (!token.email_verified && !isEmulated) {
-    throw new HttpsError('permission-denied', 'University email must be verified to vote.');
-  }
+  const { uid, campusId } = await requireMember(request);
 
   const { postId, optionIndex } = request.data as VotePollData;
 
-  if (!postId || typeof optionIndex !== 'number' || optionIndex < 0) {
+  if (!postId || !Number.isInteger(optionIndex) || optionIndex < 0) {
     throw new HttpsError('invalid-argument', 'Valid postId and optionIndex are required.');
   }
 
@@ -28,13 +21,7 @@ export const votePoll = onCall(async (request) => {
   const voteRef = postRef.collection('pollVotes').doc(uid);
 
   await db.runTransaction(async (transaction) => {
-    const postSnap = await transaction.get(postRef);
-    if (!postSnap.exists) {
-      throw new HttpsError('not-found', 'Post not found.');
-    }
-
-    const postData = postSnap.data() || {};
-    const poll = postData.poll;
+    const { poll } = requireOpenPost((await transaction.get(postRef)).data(), campusId);
     if (!poll || !Array.isArray(poll.options)) {
       throw new HttpsError('failed-precondition', 'Post has no active poll.');
     }

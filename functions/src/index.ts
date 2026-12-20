@@ -9,7 +9,6 @@ export { votePoll } from './callable/votePoll';
 export { repostPost } from './callable/repostPost';
 export { resolveReport } from './callable/resolveReport';
 export { blockAuthor } from './callable/blockAuthor';
-export { unblockAuthor } from './callable/unblockAuthor';
 export { submitAppeal } from './callable/submitAppeal';
 export { setModeratorClaim } from './callable/setModeratorClaim';
 export { onVoteWrite } from './triggers/onVoteWrite';

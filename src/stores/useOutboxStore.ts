@@ -7,7 +7,6 @@ export interface QueuedPost {
   identity: PostIdentity;
   type: PostType;
   tags: string[];
-  imageUrls: string[];
   poll?: {
     options: string[];
     durationHours: number;

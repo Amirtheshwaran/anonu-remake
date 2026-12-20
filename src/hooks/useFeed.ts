@@ -2,41 +2,39 @@ import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tansta
 import * as Haptics from 'expo-haptics';
 import { postService } from '../services/postService';
 import { FeedSort, PostModel } from '../types/post';
+import { BlockList, isPostBlocked } from '../utils/blocks';
 
 export function useFeed(
   sort: FeedSort = 'hot',
-  campusId?: string,
-  blockedPostIds?: Set<string>,
+  campusId: string | undefined,
+  blocks: BlockList,
   channel?: string
 ) {
   return useQuery({
-    queryKey: ['feed', sort, campusId, channel || 'All', blockedPostIds ? Array.from(blockedPostIds) : []],
-    queryFn: async () => {
-      const posts = await postService.getFeed(sort, 25, campusId, channel);
-      if (blockedPostIds && blockedPostIds.size > 0) {
-        return posts.filter((p) => !blockedPostIds.has(p.id));
-      }
-      return posts;
-    },
+    queryKey: ['feed', sort, campusId, channel || 'All'],
+    queryFn: () => postService.getFeed(sort, 25, campusId, channel),
+    select: (posts) => posts.filter((post) => !isPostBlocked(post, blocks)),
     staleTime: 1000 * 30, // 30 seconds
   });
 }
 
 export function useInfiniteFeed(
   sort: FeedSort = 'hot',
-  campusId?: string,
-  blockedPostIds?: Set<string>,
+  campusId: string | undefined,
+  blocks: BlockList,
   channel?: string
 ) {
   return useInfiniteQuery({
-    queryKey: ['infiniteFeed', sort, campusId, channel || 'All', blockedPostIds ? Array.from(blockedPostIds) : []],
-    queryFn: async ({ pageParam }) => {
-      const result = await postService.getFeedPaginated(sort, 20, campusId, channel, pageParam);
-      if (blockedPostIds && blockedPostIds.size > 0) {
-        result.posts = result.posts.filter((p) => !blockedPostIds.has(p.id));
-      }
-      return result;
-    },
+    queryKey: ['infiniteFeed', sort, campusId, channel || 'All'],
+    queryFn: ({ pageParam }) =>
+      postService.getFeedPaginated(sort, 20, campusId, channel, pageParam),
+    select: (data) => ({
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        posts: page.posts.filter((post) => !isPostBlocked(post, blocks)),
+      })),
+    }),
     initialPageParam: null as any,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.lastDoc : undefined),
     staleTime: 1000 * 30,

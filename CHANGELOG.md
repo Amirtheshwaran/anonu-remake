@@ -2,6 +2,17 @@
 
 All notable changes to AnonU will be documented in this file.
 
+## [Privacy and authorization hardening] - 2026-12-20
+
+- One membership check for every write: campus email, verification, bans and community rules.
+- Post images no longer carry the author's account id, and posts cannot embed outside images.
+- Signed posts and comments no longer store a thread mask.
+- Blocking records one post, one mask in a thread, or a public profile. It replaces the Phase 2 list, which linked an anonymous author's posts together.
+- Hidden content is closed to clients in the security rules. Voting is limited to members in good standing on the same campus.
+- Account deletion covers posts, comments, images, RSVPs, notifications and appeals.
+- Mood board counts show up again. They were being written to the wrong field.
+- A fresh clone starts again: missing packages added, lockfiles committed.
+
 ## [Phase 3: Feed Quality, Hot Decay and Performance] - 2026-09-28
 
 ### Added

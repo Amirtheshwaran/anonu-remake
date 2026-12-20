@@ -1,8 +1,19 @@
 import * as admin from 'firebase-admin';
+import { HttpsError } from 'firebase-functions/v2/https';
+
+export const RATE_LIMITED_ACTIONS = [
+  'post',
+  'comment',
+  'rsvp',
+  'appeal',
+  'recomputeHotScores',
+] as const;
+
+export type RateLimitedAction = (typeof RATE_LIMITED_ACTIONS)[number];
 
 export async function checkRateLimit(
   uid: string,
-  action: 'post' | 'comment',
+  action: RateLimitedAction,
   maxPerHour: number
 ): Promise<void> {
   const db = admin.firestore();
@@ -26,7 +37,10 @@ export async function checkRateLimit(
     );
 
     if (timestamps.length >= maxPerHour) {
-      throw new Error(`Rate limit exceeded for ${action}. Max ${maxPerHour} per hour allowed.`);
+      throw new HttpsError(
+        'resource-exhausted',
+        `You have reached the limit of ${maxPerHour} per hour. Try again later.`
+      );
     }
 
     timestamps.push(now);
