@@ -24,6 +24,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build --prefix functions
       - run: npm run test:unit
+      - name: Bundle the app
+        run: npx expo export --platform android --output-dir "$RUNNER_TEMP/bundle"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
