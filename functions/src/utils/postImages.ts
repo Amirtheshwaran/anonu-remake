@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import * as admin from 'firebase-admin';
-import { getDownloadURL } from 'firebase-admin/storage';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { MAX_IMAGES } from '../constants';
 
@@ -51,13 +50,14 @@ export async function publishStagedImages(
       }
 
       const [bytes] = await source.download();
-      const target = bucket.file(`postImages/${postId}/${index}.${extension}`);
-      await target.save(bytes, {
+      const path = `postImages/${postId}/${index}.${extension}`;
+      const token = randomUUID();
+      await bucket.file(path).save(bytes, {
         resumable: false,
         contentType: meta.contentType,
-        metadata: { metadata: { firebaseStorageDownloadTokens: randomUUID() } },
+        metadata: { metadata: { firebaseStorageDownloadTokens: token } },
       });
-      urls.push(await getDownloadURL(target));
+      urls.push(downloadUrl(bucket.name, path, token));
     }
   } catch (err) {
     await deletePostImages(postId);
@@ -66,6 +66,11 @@ export async function publishStagedImages(
 
   await Promise.allSettled(staged.map((file) => file.delete()));
   return urls;
+}
+
+function downloadUrl(bucketName: string, path: string, token: string): string {
+  const host = process.env.STORAGE_EMULATOR_HOST || 'https://firebasestorage.googleapis.com';
+  return `${host}/v0/b/${bucketName}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
 }
 
 export async function deletePostImages(postId: string): Promise<void> {

@@ -65,7 +65,7 @@ describe('post images', () => {
     const postId = await post(ANA, { ...anonymous, type: 'image', stagedImages: ['cat.jpg'] });
 
     const data = (await db.collection('posts').doc(postId).get()).data();
-    expect(data?.imageUrls).toHaveLength(1);
+    expect(data?.imageUrls).toEqual([expect.stringContaining(`postImages%2F${postId}%2F0.jpg`)]);
     expect(JSON.stringify(data)).not.toContain(ANA);
     expect((await bucket.file(`postImages/${postId}/0.jpg`).exists())[0]).toBe(true);
     expect((await bucket.file('uploads/uid-ana/cat.jpg').exists())[0]).toBe(false);
