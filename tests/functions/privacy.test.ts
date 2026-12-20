@@ -144,13 +144,13 @@ describe('mood board', () => {
   const board = async () => (await db.collection('moodLive').doc('uncc').get()).data()?.counts;
 
   it('counts each student once a day', async () => {
-    await call(checkInMood, student(ANA), { mood: '🔥' });
-    await call(checkInMood, student(BEN), { mood: '🔥' });
-    expect(await board()).toEqual({ '🔥': 2 });
+    await call(checkInMood, student(ANA), { mood: 'Hyped' });
+    await call(checkInMood, student(BEN), { mood: 'Hyped' });
+    expect(await board()).toEqual({ Hyped: 2 });
 
-    await call(checkInMood, student(ANA), { mood: '😴' });
-    await call(checkInMood, student(ANA), { mood: '😴' });
-    expect(await board()).toEqual({ '🔥': 1, '😴': 1 });
+    await call(checkInMood, student(ANA), { mood: 'Tired' });
+    await call(checkInMood, student(ANA), { mood: 'Tired' });
+    expect(await board()).toEqual({ Hyped: 1, Tired: 1 });
   });
 
   it('refuses free text', async () => {

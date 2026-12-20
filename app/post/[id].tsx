@@ -183,7 +183,11 @@ export default function PostThreadScreen() {
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.center}>
           <Text style={styles.emptyTitle}>THIS POST IS NO LONGER AVAILABLE</Text>
-          <BrutalistButton text="GO BACK" onPress={() => router.back()} />
+          <BrutalistButton
+            text="GO BACK"
+            style={{ alignSelf: 'center', marginTop: 14 }}
+            onPress={() => router.back()}
+          />
         </View>
       </SafeAreaView>
     );
