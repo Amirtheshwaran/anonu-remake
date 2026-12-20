@@ -14,6 +14,7 @@ web-build/
 
 # Environment variables
 .env*.local
+functions/.env*
 
 # Miscellaneous
 *.class
